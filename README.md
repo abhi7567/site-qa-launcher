@@ -74,6 +74,11 @@ Example `proxies.json`:
 }
 ```
 
+Also supports **GeoNode / free-proxy-list JSON exports** (`proxy` or `ip`+`port`+`protocol`, `ip_data` geo labels, `alive`, `ssl`, `uptime`):
+```powershell
+node src/cli.mjs --url https://your-site.example --proxies free-proxy-list.json --ssl-only --min-uptime 80 --sort-best --count 5
+```
+
 > **Important Chromium Limitation:** Microsoft Edge / Chromium supports `username` and `password` authentication for **HTTP/HTTPS** proxies, but **SOCKS5** in Chromium only supports unauthenticated endpoints (`socks5://host:port`).
 
 ### 3. Run the Launcher
@@ -116,6 +121,9 @@ node src/cli.mjs --url http://localhost:3000 --no-proxy --count 3
 | `--count <n>` | Number of isolated sessions to open | Number of proxies (`1` with `--no-proxy`) |
 | `--concurrency <n>` | Simultaneous browser launches | `3` |
 | `--timeout <ms>` | Navigation timeout per session in ms | `30000` |
+| `--ssl-only` | Exclude proxies explicitly marked `ssl: false` in JSON lists | `false` |
+| `--min-uptime <0-100>` | Minimum uptime percentage when JSON includes `uptime` | `0` |
+| `--sort-best` | Sort proxies by SSL support, highest uptime, and lowest latency | `false` |
 | `--no-proxy` | Run isolated clean-cookie sessions without proxies | `false` |
 | `--auto-close` | Close each window right after page load | `false` |
 | `--headless` | Run Edge headless (implies `--auto-close`) | `false` |

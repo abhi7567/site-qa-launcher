@@ -35,16 +35,34 @@ export function validateTargetUrl(rawUrl) {
 
 /**
  * Normalize a proxy object into Playwright's proxy configuration shape.
- * @param {{ label?: string, server: string, username?: string, password?: string }} entry
+ * Supports `{ server }` as well as GeoNode/free-proxy-list `{ proxy }` or `{ ip, port, protocol }`.
+ * @param {{
+ *   label?: string,
+ *   server?: string,
+ *   proxy?: string,
+ *   ip?: string,
+ *   port?: number|string,
+ *   protocol?: string,
+ *   username?: string,
+ *   password?: string,
+ *   ssl?: boolean,
+ *   uptime?: number,
+ *   average_timeout?: number,
+ *   ip_data?: { countryCode?: string, city?: string }
+ * }} entry
  * @param {string} fallbackLabel
  */
 export function normalizeProxyEntry(entry, fallbackLabel) {
   if (!entry || typeof entry !== 'object') {
     throw new Error(`Proxy entry (${fallbackLabel}) must be an object.`);
   }
-  const rawServer = String(entry.server ?? '').trim();
+  let rawServer = String(entry.server ?? entry.proxy ?? '').trim();
+  if (!rawServer && entry.ip && entry.port !== undefined) {
+    const proto = String(entry.protocol ?? 'http').trim().toLowerCase();
+    rawServer = `${proto}://${String(entry.ip).trim()}:${entry.port}`;
+  }
   if (!rawServer) {
-    throw new Error(`Proxy entry (${fallbackLabel}) is missing "server".`);
+    throw new Error(`Proxy entry (${fallbackLabel}) is missing "server" (or "proxy" / "ip"+"port").`);
   }
 
   const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rawServer)
@@ -86,14 +104,26 @@ export function normalizeProxyEntry(entry, fallbackLabel) {
         : undefined;
 
   const server = `${parsed.protocol}//${parsed.hostname}:${portNum}`;
-  const label = String(entry.label ?? '').trim() || fallbackLabel;
+  const geoLabel = formatGeoLabel(entry.ip_data);
+  const label = String(entry.label ?? '').trim() || geoLabel || fallbackLabel;
 
   return {
     label,
     server,
     ...(username !== undefined ? { username } : {}),
     ...(password !== undefined ? { password } : {}),
+    ...(typeof entry.ssl === 'boolean' ? { ssl: entry.ssl } : {}),
+    ...(typeof entry.uptime === 'number' ? { uptime: entry.uptime } : {}),
+    ...(typeof entry.average_timeout === 'number' ? { averageTimeoutMs: entry.average_timeout } : {}),
   };
+}
+
+function formatGeoLabel(ipData) {
+  if (!ipData || typeof ipData !== 'object') return '';
+  const cc = String(ipData.countryCode ?? '').trim();
+  const city = String(ipData.city ?? '').trim();
+  if (cc && city) return `${cc}-${city}`;
+  return cc || city;
 }
 
 function defaultPortForProtocol(protocol) {
@@ -176,7 +206,9 @@ export async function loadProxiesFromFile(filePath) {
     if (!Array.isArray(list)) {
       throw new Error(`"${resolved}" must be a JSON array or { "proxies": [...] }.`);
     }
-    return list.map((item, idx) => normalizeProxyEntry(item, `Proxy-${idx + 1}`));
+    return list
+      .filter((item) => item?.alive !== false)
+      .map((item, idx) => normalizeProxyEntry(item, `Proxy-${idx + 1}`));
   }
 
   const results = [];
@@ -203,4 +235,28 @@ export async function findDefaultProxyFile(baseDir) {
     }
   }
   return null;
+}
+
+/**
+ * Filter and sort normalized proxies using optional quality metadata (`ssl`, `uptime`, `averageTimeoutMs`).
+ * @param {Array<object>} proxies
+ * @param {{ sslOnly?: boolean, minUptime?: number, sortBest?: boolean }} options
+ */
+export function filterAndSortProxies(proxies, { sslOnly = false, minUptime = 0, sortBest = false } = {}) {
+  let out = proxies.filter((p) => {
+    if (sslOnly && p.ssl === false) return false;
+    if (minUptime > 0 && typeof p.uptime === 'number' && p.uptime < minUptime) return false;
+    return true;
+  });
+
+  if (sortBest) {
+    out = [...out].sort((a, b) => {
+      const sslDiff = (b.ssl === true ? 1 : 0) - (a.ssl === true ? 1 : 0);
+      if (sslDiff !== 0) return sslDiff;
+      const uptimeDiff = (b.uptime ?? -1) - (a.uptime ?? -1);
+      if (uptimeDiff !== 0) return uptimeDiff;
+      return (a.averageTimeoutMs ?? Infinity) - (b.averageTimeoutMs ?? Infinity);
+    });
+  }
+  return out;
 }

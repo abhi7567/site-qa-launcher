@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  filterAndSortProxies,
   loadProxiesFromFile,
   normalizeProxyEntry,
   parseProxyLine,
@@ -112,5 +113,65 @@ test('parseArgs parses CLI options cleanly', () => {
   assert.equal(parsed.screenshots, true);
 
   assert.throws(() => parseArgs(['--count', '0']), /positive whole number/);
+  assert.throws(() => parseArgs(['--min-uptime', '150']), /between 0 and 100/);
   assert.throws(() => parseArgs(['--unknown']), /Unknown/);
+});
+
+test('supports GeoNode/free-proxy-list JSON format and quality filtering', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qa-geonode-'));
+  try {
+    const filePath = path.join(dir, 'free-proxy-list.json');
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        proxies: [
+          {
+            alive: false,
+            proxy: 'http://1.1.1.1:8080',
+            ssl: true,
+            uptime: 100,
+          },
+          {
+            alive: true,
+            proxy: 'http://2.2.2.2:3128',
+            ssl: false,
+            uptime: 95,
+            average_timeout: 200,
+            ip_data: { countryCode: 'NL', city: 'Amsterdam' },
+          },
+          {
+            alive: true,
+            ip: '3.3.3.3',
+            port: 1080,
+            protocol: 'socks5',
+            ssl: true,
+            uptime: 80,
+            average_timeout: 500,
+            ip_data: { countryCode: 'US', city: 'Chicago' },
+          },
+          {
+            alive: true,
+            proxy: 'socks5://4.4.4.4:1080',
+            ssl: true,
+            uptime: 99,
+            average_timeout: 300,
+            ip_data: { countryCode: 'FR', city: 'Paris' },
+          },
+        ],
+      }),
+      'utf8'
+    );
+
+    const loaded = await loadProxiesFromFile(filePath);
+    assert.equal(loaded.length, 3);
+    assert.equal(loaded[0].label, 'NL-Amsterdam');
+    assert.equal(loaded[1].server, 'socks5://3.3.3.3:1080');
+
+    const best = filterAndSortProxies(loaded, { sslOnly: true, minUptime: 85, sortBest: true });
+    assert.equal(best.length, 1);
+    assert.equal(best[0].label, 'FR-Paris');
+    assert.equal(best[0].server, 'socks5://4.4.4.4:1080');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

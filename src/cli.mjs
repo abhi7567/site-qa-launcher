@@ -4,6 +4,7 @@ import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import {
+  filterAndSortProxies,
   findDefaultProxyFile,
   loadProxiesFromFile,
   validateTargetUrl,
@@ -17,6 +18,9 @@ export function parseArgs(argv) {
     count: undefined,
     concurrency: 3,
     timeoutMs: 30000,
+    minUptime: 0,
+    sslOnly: false,
+    sortBest: false,
     noProxy: false,
     autoClose: false,
     headless: false,
@@ -31,6 +35,10 @@ export function parseArgs(argv) {
       args.help = true;
     } else if (token === '--no-proxy') {
       args.noProxy = true;
+    } else if (token === '--ssl-only') {
+      args.sslOnly = true;
+    } else if (token === '--sort-best') {
+      args.sortBest = true;
     } else if (token === '--auto-close') {
       args.autoClose = true;
     } else if (token === '--headless') {
@@ -50,6 +58,8 @@ export function parseArgs(argv) {
       args.concurrency = parsePositiveInt(argv[++i], '--concurrency');
     } else if (token === '--timeout' && argv[i + 1]) {
       args.timeoutMs = parsePositiveInt(argv[++i], '--timeout');
+    } else if (token === '--min-uptime' && argv[i + 1]) {
+      args.minUptime = parseUptimePercent(argv[++i]);
     } else if (!token.startsWith('-') && !args.url) {
       args.url = token;
     } else {
@@ -67,6 +77,14 @@ function parsePositiveInt(raw, flagName) {
   return num;
 }
 
+function parseUptimePercent(raw) {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0 || num > 100) {
+    throw new Error(`--min-uptime must be between 0 and 100 (got "${raw}").`);
+  }
+  return num;
+}
+
 function printHelp() {
   console.log(`
 Site QA Launcher — Isolated Microsoft Edge Multi-Proxy Tester
@@ -80,6 +98,9 @@ Options:
   --count <n>           Number of isolated sessions to open (default: proxy count)
   --concurrency <n>     Simultaneous browser launches (default: 3)
   --timeout <ms>        Navigation timeout per session in ms (default: 30000)
+  --ssl-only            Exclude proxies explicitly marked ssl=false in JSON lists
+  --min-uptime <0-100>  Minimum uptime percentage when JSON includes uptime
+  --sort-best           Sort proxies by SSL support, uptime, and lowest latency
   --no-proxy            Run isolated clean-cookie sessions without proxies
   --auto-close          Close windows after page load instead of keeping open
   --headless            Run headless (implies --auto-close)
@@ -142,9 +163,17 @@ async function main() {
       );
     }
     proxies = await loadProxiesFromFile(proxyFile);
+    const loadedCount = proxies.length;
+    proxies = filterAndSortProxies(proxies, {
+      sslOnly: args.sslOnly,
+      minUptime: args.minUptime,
+      sortBest: args.sortBest,
+    });
     if (proxies.length === 0) {
       throw new Error(
-        `"${proxyFile}" contains 0 active proxies. Add at least one proxy line, or run with --no-proxy.`
+        loadedCount === 0
+          ? `"${proxyFile}" contains 0 active proxies. Add at least one proxy line, or run with --no-proxy.`
+          : `All ${loadedCount} proxies in "${proxyFile}" were filtered out by --ssl-only / --min-uptime.`
       );
     }
     console.log(`Loaded ${proxies.length} proxy endpoint(s) from ${proxyFile}`);

@@ -1,0 +1,14 @@
+{
+  "proxies": [
+    {
+      "label": "US-Test",
+      "server": "http://127.0.0.1:8001",
+      "username": "optional_user",
+      "password": "optional_password"
+    },
+    {
+      "label": "EU-Test",
+      "server": "socks5://127.0.0.1:1080"
+    }
+  ]
+}
